@@ -38,6 +38,7 @@
     if (u.startsWith('%')) return n + u;
     if (s.valori && s.valori[String(v)]) return s.valori[String(v)];
     if (u === 'sì/no') return v >= 1 ? 'sì' : 'no';
+    if (u.includes('=')) return n + ' (' + u + ')';            // indici: «104 (Italia = 100)»
     return u ? n + ' ' + u : n;
   }
 
@@ -199,8 +200,24 @@
   }
 
   // ---------- classifica (sopra soglia, come nei video) ----------
-  let soglia = null, ordine = [];
+  let soglia = null, ordine = [], gruppi = null;
+  // dati per provincia (ogni comune ha il valore della sua provincia): la classifica è delle 107 province
+  const provDi = (i) => R[i][IX.provincia_107];
+  function preparaProvince() {
+    const m = new Map();
+    R.forEach((r, i) => {
+      if (V[i] == null) return;
+      const p = provDi(i);
+      if (!m.has(p)) m.set(p, { p, v: V[i], i, ab: 0 });
+      const g = m.get(p);
+      if (r[IX.residenti] > g.ab) { g.ab = r[IX.residenti]; g.i = i; }      // il comune più grande della provincia
+    });
+    gruppi = [...m.values()].sort((a, b) => b.v - a.v);
+  }
+  const postoProv = (v) => { let k = gruppi.findIndex((g) => g.v === v); return k < 0 ? null : k + 1; };
   async function preparaClassifica() {
+    gruppi = null;
+    if (S.livello === 'provincia') { soglia = null; ordine = []; preparaProvince(); return; }
     let base = null, quale = '';
     if (S.soglia && S.soglia_su === 'contribuenti') { base = await carica('contribuenti'); quale = 'contribuenti'; }
     else if (S.soglia) { base = R.map((r) => r[IX.residenti]); quale = 'abitanti'; }
@@ -218,7 +235,30 @@
   function testoSoglia() {
     return soglia ? ` comuni con almeno ${fmtN(soglia.n, 0)} ${soglia.su}` : ' comuni con il dato';
   }
+  function classificaProvince() {
+    document.querySelector('.classifiche').style.display = '';
+    $('nota-classifica').textContent = `${fmtN(gruppi.length, 0)} province: è un dato ISTAT per provincia, quindi ogni comune ha ` +
+      'il valore della sua (in Sardegna le province di prima del 2026).' +
+      (S.meglio === true ? ' Qui più alto è meglio.' : S.meglio === false ? ' Qui più basso è meglio.' : '');
+    const riempi = (ol, gg) => {
+      ol.innerHTML = '';
+      gg.forEach((g) => {
+        const li = el('li');
+        li.value = postoProv(g.v);
+        const b = el('button', 'link-comune', g.p);
+        b.type = 'button';
+        b.addEventListener('click', () => { vaiA(g.i); box.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+        li.append(b, el('span', 'valore-lista', valoreTesto(g.v, S)));
+        ol.append(li);
+      });
+    };
+    riempi($('primi'), gruppi.slice(0, 10));
+    $('ultimi').reversed = true;
+    $('ultimi').start = gruppi.length;
+    riempi($('ultimi'), gruppi.slice(-10).reverse());
+  }
   function classifica() {
+    if (gruppi) return classificaProvince();
     const pochi = classi.tipo === 'valori';
     document.querySelector('.classifiche').style.display = pochi ? 'none' : '';
     if (pochi) {
@@ -256,7 +296,7 @@
     riga('Fonte', S.fonte);
     riga('Dati al', S.dati_al);
     riga('Licenza', S.licenza);
-    riga('Classifica', S.soglia ? `solo i comuni con almeno ${fmtN(S.soglia, 0)} ${S.soglia_su === 'contribuenti' ? 'contribuenti' : 'abitanti'}; la mappa li mostra tutti` : 'tutti i comuni con il dato');
+    riga('Classifica', S.livello === 'provincia' ? 'delle province: ogni comune ha il valore della sua' : S.soglia ? `solo i comuni con almeno ${fmtN(S.soglia, 0)} ${S.soglia_su === 'contribuenti' ? 'contribuenti' : 'abitanti'}; la mappa li mostra tutti` : 'tutti i comuni con il dato');
     riga('Limiti', S.limiti);
     riga('Comuni con il dato', `${fmtN(S.n, 0)} su ${fmtN(R.length, 0)}`);
   }
@@ -336,7 +376,9 @@
     const r = R[i];
     const righe = [valoreTesto(V[i], S)];
     const p = posto(i);
-    if (classi.tipo === 'valori' && V[i] != null) {
+    if (gruppi && V[i] != null) {
+      righe.push(`dato della provincia di ${provDi(i)}: ${fmtN(postoProv(V[i]), 0)}° valore più alto su ${fmtN(gruppi.length, 0)} province`);
+    } else if (classi.tipo === 'valori' && V[i] != null) {
       const f = classi.fasce[classe(V[i])];
       righe.push(f.n === 1 ? 'l\'unico comune con questo valore' : `uno dei ${fmtN(f.n, 0)} comuni con questo valore`);
     } else if (p) righe.push(`${fmtN(p, 0)}° valore più alto su ${fmtN(ordine.length, 0)}${testoSoglia()}`);
